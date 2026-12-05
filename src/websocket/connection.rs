@@ -207,7 +207,7 @@ impl<'a> ExecConnection<'a> {
                     && frame.opcode < OPCODE_CLOSE
                     && let Some(complete) = message.take()
                 {
-                    parser.feed(&complete);
+                    parser.feed(&complete)?;
                 }
             }
             let read = if self.idle_timeout.is_zero() {

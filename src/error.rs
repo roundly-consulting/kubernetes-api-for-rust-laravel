@@ -214,11 +214,6 @@ pub enum KubernetesError {
     )]
     #[status(500)]
     NoApplication,
-
-    /// The crate's API could not be resolved from the container.
-    #[error("The Kubernetes API is unavailable: {0}")]
-    #[status(500)]
-    Unavailable(String),
 }
 
 impl KubernetesError {
@@ -463,6 +458,12 @@ pub enum WebSocketError {
         /// The limit, in bytes.
         limit: usize,
     },
+    /// An exec session's output (stdout, stderr and the status together) grew past the limit.
+    #[error("The exec output exceeded {limit} bytes.")]
+    OutputTooLarge {
+        /// The limit, in bytes.
+        limit: usize,
+    },
     /// The socket failed part way.
     #[error("The exec stream broke off: {reason}")]
     Broken {
@@ -570,7 +571,8 @@ impl ApiError {
         }
     }
 
-    /// The `Status` details (`{"name": "web", "causes": [...]}`), or an empty object.
+    /// The `Status` details (`{"name": "web", "causes": [...]}`), or `[]` when there are none
+    /// (PHP's empty array).
     pub fn details(&self) -> Value {
         match self.json().as_ref().and_then(|json| json.get("details")) {
             Some(details @ (Value::Object(_) | Value::Array(_))) => details.clone(),

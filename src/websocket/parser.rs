@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use crate::data::ExecResult;
+use crate::error::WebSocketError;
 use crate::php;
 
 /// stdout.
@@ -13,26 +14,58 @@ pub const CHANNEL_STDERR: u8 = 2;
 /// The final status.
 pub const CHANNEL_ERROR: u8 = 3;
 
-/// Collects an exec session's output.
-#[derive(Debug, Default, Clone)]
+/// The most output one exec session may collect (stdout, stderr and the status together):
+/// the HTTP body cap, 256 MiB.
+pub const MAX_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
+
+/// Collects an exec session's output, at most a limit in all.
+#[derive(Debug, Clone)]
 pub struct ExecStreamParser {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     error: Vec<u8>,
     status_received: bool,
+    limit: usize,
+}
+
+impl Default for ExecStreamParser {
+    fn default() -> Self {
+        Self::with_limit(MAX_OUTPUT_BYTES)
+    }
 }
 
 impl ExecStreamParser {
-    /// An empty parser.
+    /// An empty parser that collects at most [`MAX_OUTPUT_BYTES`].
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// An empty parser that collects at most `limit` bytes.
+    pub fn with_limit(limit: usize) -> Self {
+        Self {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            error: Vec::new(),
+            status_received: false,
+            limit,
+        }
+    }
+
     /// Feeds one message (channel byte + payload).
-    pub fn feed(&mut self, message: &[u8]) {
+    ///
+    /// # Errors
+    ///
+    /// [`WebSocketError::OutputTooLarge`] when the output would grow past the limit (a chatty
+    /// command or a hostile apiserver); nothing of the message is kept.
+    pub fn feed(&mut self, message: &[u8]) -> Result<(), WebSocketError> {
         let Some((channel, payload)) = message.split_first() else {
-            return;
+            return Ok(());
         };
+        let collected = self.stdout.len() + self.stderr.len() + self.error.len();
+        if matches!(*channel, CHANNEL_STDOUT | CHANNEL_STDERR | CHANNEL_ERROR) && collected + payload.len() > self.limit
+        {
+            return Err(WebSocketError::OutputTooLarge { limit: self.limit });
+        }
         match *channel {
             CHANNEL_STDOUT => self.stdout.extend_from_slice(payload),
             CHANNEL_STDERR => self.stderr.extend_from_slice(payload),
@@ -42,6 +75,7 @@ impl ExecStreamParser {
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// The captured output so far.
@@ -84,5 +118,25 @@ impl ExecStreamParser {
             }
         }
         Some(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_output_is_bounded_in_all_not_only_per_message() {
+        let mut parser = ExecStreamParser::with_limit(1024);
+        let chunk = [&[CHANNEL_STDOUT][..], &[b'x'; 400]].concat();
+        parser.feed(&chunk).unwrap();
+        parser.feed(&[&[CHANNEL_STDERR][..], &[b'y'; 400]].concat()).unwrap();
+        let error = parser.feed(&chunk).unwrap_err();
+        assert!(matches!(error, WebSocketError::OutputTooLarge { limit: 1024 }));
+        assert_eq!(error.to_string(), "The exec output exceeded 1024 bytes.");
+        assert_eq!(parser.result().stdout.len(), 400);
+        // Messages on other channels carry no output and are ignored.
+        parser.feed(&[&[9][..], &[b'z'; 4096]].concat()).unwrap();
+        assert_eq!(ExecStreamParser::new().limit, MAX_OUTPUT_BYTES);
     }
 }

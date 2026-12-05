@@ -204,7 +204,7 @@ fn exec_channels_and_frames_parse_like_the_php_twin() {
     for (case, expected) in golden["exec"].as_object().unwrap() {
         let mut parser = ExecStreamParser::new();
         for message in expected["messages"].as_array().unwrap() {
-            parser.feed(&unhex(message.as_str().unwrap()));
+            parser.feed(&unhex(message.as_str().unwrap())).unwrap();
         }
         let result = parser.result();
         let ours = json!({

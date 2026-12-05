@@ -137,7 +137,7 @@ async fn prepare(
         });
     }
     let follow = cluster.follows_redirects() || config.allow_redirects;
-    let client = client_for(cluster, follow).await?;
+    let client = client_for(cluster, follow, config).await?;
     let query = request.query.to_query_string();
     let url = join(cluster.url(), &request.path);
     let url = if query.is_empty() {
@@ -146,6 +146,14 @@ async fn prepare(
         format!("{url}?{query}")
     };
     let mut pending = client.request(request.method.clone(), url);
+    // The client's own headers (token, user agent, content type, encoding) are never replaced.
+    for (name, value) in config
+        .headers
+        .iter()
+        .filter(|(name, _)| !OWN_HEADERS.iter().any(|own| own.eq_ignore_ascii_case(name)))
+    {
+        pending = pending.header(name, value);
+    }
     // Streams stay uncompressed: a decoder in front of a watch would hold its events back.
     if !stream {
         pending = pending.header("Accept-Encoding", "gzip, deflate");
@@ -165,6 +173,9 @@ fn join(base: &str, path: &str) -> String {
     format!("{}/{}", base.trim_end_matches('/'), path.trim_start_matches('/'))
 }
 
+/// The headers the client sets itself, which `KubernetesConfig::headers` can't replace.
+const OWN_HEADERS: [&str; 4] = ["authorization", "user-agent", "content-type", "accept-encoding"];
+
 /// Redirects a cluster that opted in follows, as Guzzle's default `allow_redirects` (5).
 const MAX_REDIRECTS: usize = 5;
 
@@ -176,8 +187,18 @@ static CLIENTS: LazyLock<RwLock<HashMap<String, (String, Client)>>> = LazyLock::
 
 /// A client per TLS identity and redirect policy, so connections are shared. A certificate
 /// file rewritten since (its mtime moved) replaces the identity's client, never adds one.
-async fn client_for(cluster: &Cluster, follow_redirects: bool) -> Result<Client, KubernetesError> {
-    let mut identity = format!("{}|{follow_redirects}", cluster.verifies());
+async fn client_for(
+    cluster: &Cluster,
+    follow_redirects: bool,
+    config: &KubernetesConfig,
+) -> Result<Client, KubernetesError> {
+    let proxy = config.proxy.clone().filter(|proxy| !proxy.trim().is_empty());
+    let connect_timeout = config.connect_timeout.filter(|timeout| !timeout.is_zero());
+    let mut identity = format!(
+        "{}|{follow_redirects}|{}|{connect_timeout:?}",
+        cluster.verifies(),
+        proxy.as_deref().unwrap_or_default()
+    );
     let mut stamps = String::new();
     for path in [cluster.ca_certificate(), cluster.certificate(), cluster.private_key()] {
         identity.push('|');
@@ -208,10 +229,18 @@ async fn client_for(cluster: &Cluster, follow_redirects: bool) -> Result<Client,
         } else {
             reqwest::redirect::Policy::none()
         };
-        transport
+        let mut transport = transport
             .tls_backend_preconfigured(rustls::ClientConfig::clone(&tls))
             .redirect(policy)
-            .retry(reqwest::retry::never())
+            .retry(reqwest::retry::never());
+        // Checked at boot, so a proxy here is a URL.
+        if let Some(proxy) = proxy.as_deref().and_then(|proxy| reqwest::Proxy::all(proxy).ok()) {
+            transport = transport.proxy(proxy);
+        }
+        if let Some(timeout) = connect_timeout {
+            transport = transport.connect_timeout(timeout);
+        }
+        transport
     });
     if let Ok(mut clients) = CLIENTS.write() {
         if clients.len() >= MAX_CLIENTS && !clients.contains_key(&identity) {
@@ -391,7 +420,7 @@ mod tests {
                 .unwrap()
                 .set_modified(stamp)
                 .unwrap();
-            client_for(&cluster, false).await.unwrap();
+            client_for(&cluster, false, &KubernetesConfig::current()).await.unwrap();
         }
         assert_eq!(entries(), 1);
     }

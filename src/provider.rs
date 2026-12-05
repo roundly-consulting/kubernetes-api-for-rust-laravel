@@ -27,6 +27,13 @@ impl ServiceProvider for KubernetesServiceProvider {
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
+        if let Some(proxy) = &app.config().section::<KubernetesConfig>().proxy
+            && laravel::http::client::reqwest::Proxy::all(proxy.as_str()).is_err()
+        {
+            return Err(laravel::Error::msg(format!(
+                "The Kubernetes client proxy [{proxy}] is not a URL such as http://proxy.internal:3128."
+            )));
+        }
         if app.config().section::<KubernetesConfig>().rate_limit_enabled
             && app.resolve::<dyn RateLimitsApi>().await.is_err()
         {

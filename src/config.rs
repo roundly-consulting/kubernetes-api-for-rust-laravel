@@ -90,6 +90,16 @@ pub struct KubernetesConfig {
     pub timeout: Option<Duration>,
     /// Follow redirects on every cluster that doesn't opt in itself (code only).
     pub allow_redirects: bool,
+    /// Extra headers sent with every apiserver request (code only; PHP's `client.options.headers`).
+    /// They never replace the ones the client sets itself (authorization, user agent, content
+    /// type).
+    pub headers: BTreeMap<String, String>,
+    /// The proxy every apiserver request goes through, such as `http://proxy.internal:3128`
+    /// (code only; PHP's `client.options.proxy`). Unset: the HTTP client's default.
+    pub proxy: Option<String>,
+    /// How long connecting may take (code only; PHP's `client.options.connect_timeout`). Unset:
+    /// bounded only by `timeout`.
+    pub connect_timeout: Option<Duration>,
     /// Seconds of silence after which a watch or log stream ends cleanly; 0 waits forever
     /// (`KUBERNETES_STREAM_TIMEOUT`, 0 to 86400).
     #[env("KUBERNETES_STREAM_TIMEOUT", default = "0")]

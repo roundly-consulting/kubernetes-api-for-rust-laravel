@@ -38,13 +38,19 @@ pub(crate) fn lines(chunks: Chunks, with_trailing: bool) -> impl Stream<Item = R
             }
             match state.chunks.next().await {
                 Some(Ok(chunk)) => {
+                    // Only the new bytes are searched, and the buffer is drained once per
+                    // chunk: linear however many lines a chunk holds.
+                    let searched = state.buffer.len();
                     state.buffer.extend_from_slice(&chunk);
-                    while let Some(position) = state.buffer.iter().position(|byte| *byte == b'\n') {
-                        let line: Vec<u8> = state.buffer.drain(..=position).collect();
+                    let mut start = 0;
+                    for (offset, _) in chunk.iter().enumerate().filter(|(_, byte)| **byte == b'\n') {
+                        let end = searched + offset;
                         state
                             .ready
-                            .push_back(String::from_utf8_lossy(&line[..line.len() - 1]).into_owned());
+                            .push_back(String::from_utf8_lossy(&state.buffer[start..end]).into_owned());
+                        start = end + 1;
                     }
+                    state.buffer.drain(..start);
                     if state.buffer.len() > MAX_LINE_BYTES {
                         state.done = true;
                         state.ready.clear();
@@ -94,5 +100,20 @@ mod tests {
             .collect()
             .await;
         assert_eq!(without, vec!["a"]);
+    }
+
+    #[tokio::test]
+    async fn a_chunk_of_many_lines_splits_in_linear_time() {
+        let started = std::time::Instant::now();
+        let blank: &'static str = Box::leak("\n".repeat(400_000).into_boxed_str());
+        assert_eq!(lines(chunks(&[blank]), false).count().await, 400_000);
+        // A long line arriving in small chunks is not rescanned from its start every time.
+        let pieces: Vec<&'static str> = std::iter::repeat_n("x".repeat(8 * 1024), 1024)
+            .map(|piece| &*Box::leak(piece.into_boxed_str()))
+            .chain(["\n"])
+            .collect();
+        let long: Vec<String> = lines(chunks(&pieces), false).map(|line| line.unwrap()).collect().await;
+        assert_eq!(long[0].len(), 8 * 1024 * 1024);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }

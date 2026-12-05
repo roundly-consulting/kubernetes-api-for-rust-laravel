@@ -18,6 +18,28 @@ use crate::{ApiError, KubernetesConfig, KubernetesError, Query, Resource, ScopeV
 /// The most of an error answer kept from a stream (the rest isn't read).
 const MAX_STREAM_ERROR_BYTES: usize = 1024 * 1024;
 
+/// The most of a token file read (a service-account JWT is a few KB).
+const MAX_TOKEN_FILE_BYTES: u64 = 1024 * 1024;
+
+/// A token file's trimmed contents: a regular file of at most [`MAX_TOKEN_FILE_BYTES`] that
+/// isn't blank, else `None`.
+fn read_token_file(path: &str) -> Option<Secret> {
+    use std::io::Read;
+
+    // Checked before opening: opening a FIFO blocks until a writer comes.
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut contents = String::new();
+    file.take(MAX_TOKEN_FILE_BYTES + 1).read_to_string(&mut contents).ok()?;
+    if contents.len() as u64 > MAX_TOKEN_FILE_BYTES {
+        return None;
+    }
+    let token = contents.trim();
+    (!token.is_empty()).then(|| Secret::new(token))
+}
+
 /// A Kubernetes cluster to talk to.
 ///
 /// Resolve the configured ones with `kubernetes().await?.cluster(..)`, or build one in code:
@@ -183,22 +205,25 @@ impl Cluster {
     }
 
     /// The bearer token for the next request: the token file's (re-read now), else the
-    /// static one.
+    /// static one. Only a regular file is read, and at most 1 MiB of it: a
+    /// device or FIFO (`/dev/zero`) would hang the worker. A missing, unreadable, oversized or
+    /// blank file falls back to the static token, as PHP's `is_file && is_readable` does.
     pub async fn token(&self) -> Option<Secret> {
-        if let Some(path) = &self.token_file
-            && let Ok(contents) = tokio::fs::read_to_string(path).await
-        {
-            let token = contents.trim();
-            if !token.is_empty() {
-                return Some(Secret::new(token));
-            }
-        }
-        self.token.clone()
+        let path = self.token_file.clone();
+        let from_file = match path {
+            Some(path) => tokio::task::spawn_blocking(move || read_token_file(&path))
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        };
+        from_file.or_else(|| self.token.clone())
     }
 
-    /// Whether a token is set (or a token file).
+    /// Whether [`token`](Self::token) answers a token: the static one, or a readable,
+    /// non-blank token file.
     pub fn has_token(&self) -> bool {
-        self.token.is_some() || self.token_file.is_some()
+        self.token.is_some() || self.token_file.as_deref().and_then(read_token_file).is_some()
     }
 
     /// The cluster presenting the client certificate at `path`.

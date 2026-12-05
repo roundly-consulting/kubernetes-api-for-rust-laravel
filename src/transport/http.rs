@@ -86,6 +86,9 @@ impl Transport for HttpTransport {
     }
 
     async fn exec(&self, cluster: &Cluster, path: &str) -> Result<ExecResult, KubernetesError> {
+        if Context::current().is_none() {
+            return Err(KubernetesError::NoApplication);
+        }
         let config = KubernetesConfig::current();
         ExecConnection::new(cluster, Duration::from_secs(30), config.stream_idle_timeout())
             .send(path)
@@ -162,13 +165,23 @@ fn join(base: &str, path: &str) -> String {
     format!("{}/{}", base.trim_end_matches('/'), path.trim_start_matches('/'))
 }
 
-/// A client per TLS identity and redirect policy, so connections are shared and a rotated
-/// certificate file is picked up.
+/// Redirects a cluster that opted in follows, as Guzzle's default `allow_redirects` (5).
+const MAX_REDIRECTS: usize = 5;
+
+/// Clients kept at once; past it the cache starts over (each holds a connection pool).
+const MAX_CLIENTS: usize = 64;
+
+/// Identity (TLS settings, file paths, redirect policy) → (file stamps, client).
+static CLIENTS: LazyLock<RwLock<HashMap<String, (String, Client)>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// A client per TLS identity and redirect policy, so connections are shared. A certificate
+/// file rewritten since (its mtime moved) replaces the identity's client, never adds one.
 async fn client_for(cluster: &Cluster, follow_redirects: bool) -> Result<Client, KubernetesError> {
-    static CLIENTS: LazyLock<RwLock<HashMap<String, Client>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
-    let mut key = format!("{}|{follow_redirects}", cluster.verifies());
+    let mut identity = format!("{}|{follow_redirects}", cluster.verifies());
+    let mut stamps = String::new();
     for path in [cluster.ca_certificate(), cluster.certificate(), cluster.private_key()] {
-        key.push('|');
+        identity.push('|');
+        stamps.push('|');
         if let Some(path) = path {
             let modified = tokio::fs::metadata(path)
                 .await
@@ -176,16 +189,22 @@ async fn client_for(cluster: &Cluster, follow_redirects: bool) -> Result<Client,
                 .and_then(|metadata| metadata.modified().ok())
                 .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
                 .map_or(0, |since| since.as_nanos());
-            let _ = write!(key, "{path}@{modified}");
+            identity.push_str(path);
+            let _ = write!(stamps, "{modified}");
         }
     }
-    if let Some(client) = CLIENTS.read().ok().and_then(|clients| clients.get(&key).cloned()) {
+    if let Some(client) = CLIENTS.read().ok().and_then(|clients| {
+        clients
+            .get(&identity)
+            .filter(|(current, _)| *current == stamps)
+            .map(|(_, client)| client.clone())
+    }) {
         return Ok(client);
     }
     let tls = tls::client_config(cluster).await?;
     let client = Client::new().configure_transport(move |transport| {
         let policy = if follow_redirects {
-            reqwest::redirect::Policy::limited(10)
+            reqwest::redirect::Policy::limited(MAX_REDIRECTS)
         } else {
             reqwest::redirect::Policy::none()
         };
@@ -195,7 +214,10 @@ async fn client_for(cluster: &Cluster, follow_redirects: bool) -> Result<Client,
             .retry(reqwest::retry::never())
     });
     if let Ok(mut clients) = CLIENTS.write() {
-        clients.insert(key, client.clone());
+        if clients.len() >= MAX_CLIENTS && !clients.contains_key(&identity) {
+            clients.clear();
+        }
+        clients.insert(identity, (stamps, client.clone()));
     }
     Ok(client)
 }
@@ -344,6 +366,35 @@ fn rate_limit_error(cluster: &Cluster, error: RateLimitError) -> KubernetesError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_rewritten_certificate_file_replaces_its_client() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = file.path().to_str().unwrap().to_owned();
+        let cluster = Cluster::new()
+            .with_url("https://k8s.test")
+            .without_ssl_verification()
+            .with_ca_certificate(&path);
+        let entries = || {
+            CLIENTS
+                .read()
+                .unwrap()
+                .keys()
+                .filter(|identity| identity.contains(&path))
+                .count()
+        };
+        for second in 1..=3 {
+            let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + second);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(stamp)
+                .unwrap();
+            client_for(&cluster, false).await.unwrap();
+        }
+        assert_eq!(entries(), 1);
+    }
 
     #[test]
     fn urls_join_like_laravel() {

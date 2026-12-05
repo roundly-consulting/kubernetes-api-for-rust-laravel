@@ -573,6 +573,16 @@ async fn nothing_is_sent_outside_an_application() {
         .await
         .unwrap_err();
     assert!(matches!(error, KubernetesError::NoApplication), "{error}");
+    // The helper and exec too: an error, never a panic.
+    assert!(kubernetes_api_for_rust_laravel::kubernetes().await.is_err());
+    let exec = Cluster::new()
+        .with_url("http://127.0.0.1:1")
+        .resource::<kinds::Pod>()
+        .set_name("api")
+        .exec(["true"], None, false)
+        .await
+        .unwrap_err();
+    assert!(matches!(exec, KubernetesError::NoApplication), "{exec}");
 }
 
 fn encoded(encoding: &'static str, body: Vec<u8>) -> Reply {
@@ -709,5 +719,80 @@ async fn exec_refuses_broken_sessions(app: Application) -> laravel::Result<()> {
     let silent = MockServer::http(|_| Reply::Silence(Duration::from_secs(1))).await;
     let error = pod(&silent.url).exec(["ls"], None, false).await.unwrap_err();
     assert!(error.to_string().starts_with("WebSocket upgrade failed"), "{error}");
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_token_file_that_is_no_regular_file_is_never_read(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let started = Instant::now();
+    // A device that never ends: reading it would pin the worker until memory runs out.
+    let device = Cluster::new().with_token("fallback").with_token_file("/dev/zero");
+    assert_eq!(
+        device.token().await.map(|token| token.expose().to_owned()).as_deref(),
+        Some("fallback")
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    // `has_token` answers what `token` would: no static token and no usable file is none.
+    assert!(!Cluster::new().with_token_file("/dev/zero").has_token());
+    assert!(!Cluster::new().with_token_file("/no/such/token").has_token());
+    let blank = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(blank.path(), " \n").unwrap();
+    assert!(
+        !Cluster::new()
+            .with_token_file(blank.path().to_str().unwrap())
+            .has_token()
+    );
+    let oversized = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(oversized.path(), vec![b'a'; 1024 * 1024 + 1]).unwrap();
+    let cluster = Cluster::new().with_token_file(oversized.path().to_str().unwrap());
+    assert!(!cluster.has_token() && cluster.token().await.is_none());
+    let real = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(real.path(), "jwt\n").unwrap();
+    assert!(
+        Cluster::new()
+            .with_token_file(real.path().to_str().unwrap())
+            .has_token()
+    );
+    Ok(())
+}
+
+/// An apiserver that redirects `/version` through `hops` hops before answering.
+async fn redirecting(hops: usize) -> MockServer {
+    MockServer::http(move |seen| {
+        let hop: usize = seen
+            .target
+            .strip_prefix("/hop/")
+            .and_then(|hop| hop.parse().ok())
+            .unwrap_or(0);
+        if hop >= hops {
+            Reply::json(&json!({"gitVersion": "v1.34.0"}))
+        } else {
+            Reply::Full {
+                status: 302,
+                headers: vec![("location", format!("/hop/{}", hop + 1))],
+                body: Vec::new(),
+            }
+        }
+    })
+    .await
+}
+
+#[laravel::test(app = common::create)]
+async fn redirects_stop_after_five_hops_as_in_php(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let five = redirecting(5).await;
+    let version = Cluster::new().with_url(&five.url).with_redirects().version().await?;
+    assert_eq!(version.git_version, "v1.34.0");
+    let six = redirecting(6).await;
+    assert!(
+        Cluster::new()
+            .with_url(&six.url)
+            .with_redirects()
+            .version()
+            .await
+            .is_err()
+    );
     Ok(())
 }

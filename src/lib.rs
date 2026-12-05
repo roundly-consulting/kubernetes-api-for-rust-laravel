@@ -76,7 +76,11 @@ pub use support::path_segment::check as check_segment;
 ///
 /// # Errors
 ///
-/// When no provider registered it (`KubernetesServiceProvider` is missing).
+/// [`KubernetesError::NoApplication`] outside a running application (never a panic), or when
+/// no provider registered it (`KubernetesServiceProvider` is missing).
 pub async fn kubernetes() -> laravel::Result<Inject<dyn KubernetesApi>> {
+    if laravel::context::Context::current().is_none() {
+        return Err(KubernetesError::NoApplication.into());
+    }
     laravel::resolve::<dyn KubernetesApi>().await
 }

@@ -16,6 +16,9 @@ use crate::transport::{ApiRequest, ApiResponse, ApiStream, Transport};
 use crate::{ApiError, KubernetesConfig, KubernetesError, Query, Resource, ScopeViolation};
 
 /// The most of an error answer kept from a stream (the rest isn't read).
+/// A raw answer body, chunk by chunk ([`Cluster::request_stream`]).
+pub type ByteStream = std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<bytes::Bytes, KubernetesError>> + Send>>;
+
 const MAX_STREAM_ERROR_BYTES: usize = 1024 * 1024;
 
 /// The most of a token file read (a service-account JWT is a few KB).
@@ -476,6 +479,27 @@ impl Cluster {
         let mut request = ApiRequest::new(method, path, query, body);
         request.content_type = content_type.map(str::to_owned);
         self.send(request).await
+    }
+
+    /// Sends a raw request to `path` and streams the answer's body as it arrives (PHP's
+    /// `request(.., stream: true)`): uncompressed, bounded only by the stream idle timeout
+    /// (`KUBERNETES_STREAM_TIMEOUT`). Drop the stream to close the connection.
+    ///
+    /// # Errors
+    ///
+    /// As [`Cluster::request`]; an error answer is read (up to 1 MiB) into the
+    /// [`KubernetesError::Api`].
+    pub async fn request_stream(
+        &self,
+        method: Method,
+        path: &str,
+        query: Query,
+        body: &str,
+        content_type: Option<&str>,
+    ) -> Result<ByteStream, KubernetesError> {
+        let mut request = ApiRequest::new(method, path, query, body);
+        request.content_type = content_type.map(str::to_owned);
+        Ok(self.open_stream(request).await?.chunks)
     }
 
     pub(crate) async fn send(&self, request: ApiRequest) -> Result<ApiResponse, KubernetesError> {

@@ -51,9 +51,11 @@ pub mod types;
 pub mod websocket;
 
 pub use attributes::{Attributes, Type};
-pub use cluster::Cluster;
+pub use cluster::{ByteStream, Cluster};
 pub use config::{ClusterConfig, ClusterSource, DEFAULT_TRAEFIK_GROUP, KubernetesConfig};
 pub use contract::{ClusterDefinition, KubernetesApi};
+/// Re-exported for the enums' `label()` and `options()`, so hosts need no enums line.
+pub use enums_for_rust_laravel::Helpers;
 pub use error::{ApiError, KubeConfigError, KubernetesError, ScopeViolation, TokenRequestProblem, WebSocketError};
 pub use fake::{Constraint, KubernetesFake, RecordedRequest, RequestVerb};
 pub use integration_guard::IntegrationGuard;
@@ -76,11 +78,9 @@ pub use support::path_segment::check as check_segment;
 ///
 /// # Errors
 ///
-/// [`KubernetesError::NoApplication`] outside a running application (never a panic), or when
-/// no provider registered it (`KubernetesServiceProvider` is missing).
+/// The toolkit's [`NoApplication`](package_toolkit_for_rust_laravel::app::NoApplication)
+/// outside a running application (never a panic), or the container's error when no provider
+/// registered it (`KubernetesServiceProvider` is missing).
 pub async fn kubernetes() -> laravel::Result<Inject<dyn KubernetesApi>> {
-    if laravel::context::Context::current().is_none() {
-        return Err(KubernetesError::NoApplication.into());
-    }
-    laravel::resolve::<dyn KubernetesApi>().await
+    package_toolkit_for_rust_laravel::app::resolve::<dyn KubernetesApi>().await
 }

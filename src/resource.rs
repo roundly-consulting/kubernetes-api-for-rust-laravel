@@ -59,6 +59,8 @@ pub struct Resource<K: Kind = kinds::Dynamic> {
     limit: Option<i64>,
     continue_token: Option<String>,
     all_namespaces: bool,
+    /// A namespaced kind made cluster-wide (`ignore_namespace(true)`): it can't be pinned.
+    namespace_dropped: bool,
     pub(crate) dry_run: bool,
     kind: PhantomData<fn() -> K>,
 }
@@ -79,6 +81,7 @@ impl<K: Kind> Clone for Resource<K> {
             limit: self.limit,
             continue_token: self.continue_token.clone(),
             all_namespaces: self.all_namespaces,
+            namespace_dropped: self.namespace_dropped,
             dry_run: self.dry_run,
             kind: PhantomData,
         }
@@ -167,6 +170,7 @@ impl<K: Kind> Resource<K> {
             limit: None,
             continue_token: None,
             all_namespaces: false,
+            namespace_dropped: false,
             dry_run: false,
             kind: PhantomData,
         }
@@ -188,6 +192,7 @@ impl<K: Kind> Resource<K> {
             limit: self.limit,
             continue_token: self.continue_token,
             all_namespaces: self.all_namespaces,
+            namespace_dropped: self.namespace_dropped,
             dry_run: self.dry_run,
             kind: PhantomData,
         }
@@ -466,6 +471,11 @@ impl<K: Kind> Resource<K> {
         {
             return Err(KubernetesError::scope(scope, ScopeViolation::IgnoringNamespaces));
         }
+        if using {
+            self.namespace_dropped = false;
+        } else if self.resource_type.namespaced {
+            self.namespace_dropped = true;
+        }
         self.resource_type.namespaced = using;
         Ok(self)
     }
@@ -474,9 +484,17 @@ impl<K: Kind> Resource<K> {
     ///
     /// # Errors
     ///
-    /// [`KubernetesError::NamespaceScope`] when already pinned to another namespace.
+    /// [`KubernetesError::NamespaceScope`] when already pinned to another namespace, or when the
+    /// resource already lists across all namespaces or had its namespace dropped: pinning in
+    /// either order is refused, so the scope can't be bypassed.
     pub fn scope_to_namespace(mut self, namespace: &str) -> Result<Self, KubernetesError> {
         self.guard_scope(namespace)?;
+        if self.all_namespaces {
+            return Err(KubernetesError::scope(namespace, ScopeViolation::AllNamespaces));
+        }
+        if self.namespace_dropped {
+            return Err(KubernetesError::scope(namespace, ScopeViolation::IgnoringNamespaces));
+        }
         self.namespace_scope = Some(namespace.to_owned());
         namespace.clone_into(&mut self.default_namespace);
         if self.resource_type.namespaced {
@@ -513,7 +531,8 @@ impl<K: Kind> Resource<K> {
     ///
     /// # Errors
     ///
-    /// [`KubernetesError::NamespaceScope`] when the resource is pinned to another namespace.
+    /// [`KubernetesError::NamespaceScope`] when the resource is pinned to another namespace, lists
+    /// across all namespaces, or had its namespace dropped, and the cluster is scoped.
     pub fn set_cluster(mut self, cluster: &Cluster) -> Result<Self, KubernetesError> {
         if let Some(scope) = cluster.namespace_scope() {
             self = self.scope_to_namespace(scope)?;

@@ -151,6 +151,37 @@ async fn a_namespace_scope_is_a_boundary(app: Application) -> laravel::Result<()
             .is_err()
     );
 
+    // Either order is refused: listing every namespace, or dropping the namespace, before binding.
+    let widened = Resource::<Pod>::new()
+        .all_namespaces(true)?
+        .set_cluster(&prod)
+        .unwrap_err();
+    assert!(
+        matches!(&widened, KubernetesError::NamespaceScope { scope, violation: ScopeViolation::AllNamespaces } if scope == "prod")
+    );
+    let dropped = Resource::<Pod>::new()
+        .ignore_namespace(true)?
+        .set_cluster(&prod)
+        .unwrap_err();
+    assert!(
+        matches!(&dropped, KubernetesError::NamespaceScope { scope, violation: ScopeViolation::IgnoringNamespaces } if scope == "prod")
+    );
+    assert!(
+        Resource::<Pod>::new()
+            .ignore_namespace(true)?
+            .ignore_namespace(false)?
+            .all_namespaces(false)?
+            .set_cluster(&prod)
+            .is_ok()
+    );
+    // A cluster-wide kind is not narrowed by a namespace, so it still binds.
+    assert!(
+        Resource::<kinds::Node>::new()
+            .ignore_namespace(true)?
+            .set_cluster(&prod)
+            .is_ok()
+    );
+
     let same = prod.namespace("prod")?.with_default_namespace("prod")?;
     assert_eq!(
         same.pods().set_namespace("prod")?.all_namespaces(false)?.namespace(),

@@ -28,4 +28,25 @@ All notable changes to `kubernetes-api-for-rust-laravel` are documented in this 
 
 ### Fixed
 
+- A namespace scope refuses `all_namespaces()` and `using_namespaces(false)` in either order,
+  as the PHP twin now does.
+- The kubeconfig reader refuses an alias bomb (100 000 aliased nodes) and nesting deeper than
+  256 levels instead of expanding or overflowing the stack.
+- `KUBECONFIG` splits on the platform's separator (`;` on Windows) and drops duplicate paths.
+- Long watch and log chunks split into lines in linear time.
+- A token file that is no regular file (a FIFO) is never opened, and one over 1 MiB is
+  ignored; `has_token()` answers whether a token is actually readable.
+- The client cache keeps one client per identity (a rewritten certificate file replaces it)
+  and at most 64 in all.
+- Redirects stop after 5 hops, as in PHP.
+- `kubernetes()`, requests, streams and exec outside an application return
+  `KubernetesError::NoApplication` instead of panicking.
+- `kubernetes:ping` removes the PEM files an inline kubeconfig wrote, reports any resolve
+  error with exit code 1, and prints a missing URL without the "Could not reach" prefix.
+- Exec output is capped at 256 MiB: `ExecStreamParser::feed` returns
+  `WebSocketError::OutputTooLarge` past it.
 - `IntegrationGuard` accepts a bracketed IPv6 loopback apiserver (`https://[::1]:6443`).
+
+### Removed
+
+- `KubernetesError::Unavailable`, which nothing built.

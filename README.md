@@ -33,6 +33,10 @@ cargo add kubernetes-api-for-rust-laravel
 cargo add http-client-rate-limits-for-rust-laravel
 ```
 
+Your application's own `laravel-rust` driver feature (`database-sqlite`, `database-postgres` or
+`database-mysql`) completes the build: the crate's `sqlite` / `postgres` / `mysql` features are for
+standalone builds, tests and docs.rs only.
+
 Register `HttpClientRateLimitsServiceProvider` and `KubernetesServiceProvider`, then point
 `KUBERNETES_URL` and `KUBERNETES_TOKEN` (or `KUBERNETES_SOURCE=kubeconfig` / `in-cluster`) at
 your cluster.

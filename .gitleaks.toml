@@ -1,0 +1,11 @@
+# Test vectors, not credentials: the contract goldens copied byte-identical from the PHP twin's
+# tests/Fixtures/contract (they hold its throwaway kubeconfig tokens and client keys). Everything
+# else in the repo is still scanned with the default rules.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Kubernetes API test vectors"
+paths = [
+  '''^tests/goldens/contract/[a-z0-9.-]+\.json$''',
+]

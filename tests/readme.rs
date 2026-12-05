@@ -1,62 +1,57 @@
-//! The README's usage example, run as written.
+//! The README's example runs as written (against the fake).
+
+mod common;
 
 use std::sync::Arc;
 
-use laravel::testing::prelude::*;
-use package_template_for_rust_laravel::{
-    PackageTemplateApi, PackageTemplateFake, PackageTemplateServiceProvider, package_template,
-};
-use package_toolkit_for_rust_laravel::locale;
+use kubernetes_api_for_rust_laravel::kinds::{Deployment, Pod};
+use kubernetes_api_for_rust_laravel::types::Container;
+use kubernetes_api_for_rust_laravel::{KubernetesFake, Resource, kubernetes};
+use laravel::Application;
 
-fn create() -> Application {
-    testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), PackageTemplateServiceProvider).create()
-}
+#[laravel::test(app = common::create)]
+async fn the_readme_example_runs(app: Application) -> laravel::Result<()> {
+    kubernetes().await?.register_cluster(
+        "production",
+        Arc::new(|cluster| Ok(cluster.with_url("https://prod.example"))),
+    );
+    let fake = KubernetesFake::install(&app).await;
+    fake.seed_named(
+        "pods",
+        [serde_json::json!({"metadata": {"name": "web-0", "namespace": "shop", "labels": {"app": "web"}}})],
+        None,
+    )
+    .await?;
 
-fn create_repeating() -> Application {
-    testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), PackageTemplateServiceProvider)
-        .with_envs([("PACKAGE_TEMPLATE_REPEAT", "2")])
+    // --- README: Usage ---
+    let shop = kubernetes().await?.namespace("shop").await?; // every request stays in `shop`
+
+    let pods = shop.pods().where_label("app", "web")?.get().await?; // a Vec<Resource<Pod>>
+
+    shop.deployments()
+        .set_name("checkout")
+        .set_replicas(3)
+        .set_pods_selectors([("app", "checkout")])
+        .set_template(
+            &Resource::<Pod>::new()
+                .set_labels([("app", "checkout")])
+                .set_containers([Container::new().set_name("app").set_image("nginx", Some("1.27-alpine"))]),
+        )
         .create()
-}
+        .await?;
 
-#[laravel::test(app = create)]
-async fn the_readme_example_works(app: Application) -> laravel::Result<()> {
-    let _ = &app;
-    assert_eq!(package_template().await?.greet("Ada").await?, "Hello, Ada!");
+    shop.deployments().set_name("checkout").scale(5).await?; // via the /scale subresource
+    shop.deployments().set_name("checkout").rollout_restart().await?; // like `kubectl rollout restart`
 
-    locale::set("sk");
-    assert_eq!(package_template().await?.greet("Ada").await?, "Ahoj, Ada!");
+    let api = kubernetes().await?;
+    api.cluster(Some("production")).await?.nodes().get().await?; // a configured cluster
+    api.from_kube_config(None, Some("staging")).await?.pods().get().await?; // a kubeconfig context
+    api.ping().await?; // does the apiserver answer?
+    // --- end README ---
+
+    assert_eq!(pods.len(), 1);
+    fake.assert_created::<Deployment>("checkout");
+    fake.assert_scaled::<Deployment>("checkout", Some(5));
+    fake.assert_restarted::<Deployment>("checkout");
     Ok(())
-}
-
-#[laravel::test(app = create_repeating)]
-async fn the_greeting_repeats_as_configured(app: Application) -> laravel::Result<()> {
-    let _ = &app;
-    assert_eq!(package_template().await?.greet("Ada").await?, "Hello, Ada! Hello, Ada!");
-    Ok(())
-}
-
-#[laravel::test(app = create)]
-async fn the_fake_records_calls(app: Application) -> laravel::Result<()> {
-    let fake = Arc::new(PackageTemplateFake::default());
-    app.swap_as(fake.clone() as Arc<dyn PackageTemplateApi>);
-    fake.assert_nothing_greeted();
-
-    assert_eq!(package_template().await?.greet("Ada").await?, "greeted Ada");
-    fake.assert_greeted("Ada");
-    assert_eq!(fake.greeted(), vec!["Ada".to_owned()]);
-    Ok(())
-}
-
-#[test]
-#[should_panic(expected = "wasn't greeted")]
-fn the_fake_fails_on_a_missing_call() {
-    PackageTemplateFake::default().assert_greeted("Ada");
-}
-
-#[test]
-#[should_panic(expected = "PACKAGE_TEMPLATE_REPEAT")]
-fn an_out_of_range_setting_stops_the_app() {
-    let _ = testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), PackageTemplateServiceProvider)
-        .with_envs([("PACKAGE_TEMPLATE_REPEAT", "9")])
-        .create();
 }

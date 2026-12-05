@@ -1,27 +1,40 @@
 use std::sync::Arc;
 
+use http_client_rate_limits_for_rust_laravel::RateLimitsApi;
 use laravel::config::{Config, Env};
-use laravel::container::Registrar;
-use laravel::embed::Embedded;
+use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
-use package_toolkit_for_rust_laravel::translation;
 
-use crate::{NAMESPACE, PackageTemplateApi, PackageTemplateManager};
+use crate::{KubernetesApi, KubernetesConfig, KubernetesManager};
 
-static LANG: Embedded = laravel::embed!("resources/lang");
-
-/// Registers the package: its config, translations and API.
+/// Registers the package: its settings, API and the `kubernetes:ping` command.
+///
+/// At boot it checks that the rate limits it paces requests with can run: with
+/// `KUBERNETES_RATELIMIT_ENABLED` on (the default), `HttpClientRateLimitsServiceProvider`
+/// must be registered too.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct PackageTemplateServiceProvider;
+pub struct KubernetesServiceProvider;
 
-impl ServiceProvider for PackageTemplateServiceProvider {
+impl ServiceProvider for KubernetesServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
         package_toolkit_for_rust_laravel::configure(config, env);
         config.discover(env!("CARGO_CRATE_NAME"), env);
     }
 
     fn register(&self, app: &mut Registrar) {
-        translation::register(NAMESPACE, &LANG);
-        app.instance_as(Arc::new(PackageTemplateManager) as Arc<dyn PackageTemplateApi>);
+        app.instance_as(Arc::new(KubernetesManager::new()) as Arc<dyn KubernetesApi>);
+        app.discover(env!("CARGO_CRATE_NAME"));
+    }
+
+    async fn boot(&self, app: &Container) -> laravel::Result<()> {
+        if app.config().section::<KubernetesConfig>().rate_limit_enabled
+            && app.resolve::<dyn RateLimitsApi>().await.is_err()
+        {
+            return Err(laravel::Error::msg(
+                "Kubernetes rate limits need HttpClientRateLimitsServiceProvider: register it, or turn them off with \
+                 KUBERNETES_RATELIMIT_ENABLED=false.",
+            ));
+        }
+        Ok(())
     }
 }

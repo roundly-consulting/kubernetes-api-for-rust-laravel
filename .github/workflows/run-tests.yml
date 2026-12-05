@@ -6,7 +6,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # Cargo features the test run enables. A database crate needs a driver for standalone tests.
-  FEATURES: ""
+  FEATURES: "sqlite"
 
 jobs:
   test:

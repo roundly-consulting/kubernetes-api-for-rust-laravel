@@ -123,16 +123,11 @@ impl KubeConfigLoader {
             let home = home.unwrap_or_default();
             return read_file(&format!("{}/.kube/config", home.trim_end_matches('/'))).await;
         };
-        let mut paths: Vec<&str> = Vec::new();
-        for path in env.split(':').filter(|path| !path.is_empty()) {
-            if !paths.contains(&path) {
-                paths.push(path);
-            }
-        }
+        let paths = kubeconfig_paths(&env);
         let mut existing = Vec::new();
         for path in &paths {
             if is_file(path).await {
-                existing.push(*path);
+                existing.push(path.as_str());
             }
         }
         if existing.is_empty() {
@@ -144,6 +139,19 @@ impl KubeConfigLoader {
         }
         Ok(merge(configs))
     }
+}
+
+/// `KUBECONFIG`'s paths, split on the platform's separator (`:`, or `;` on Windows, as PHP's
+/// `PATH_SEPARATOR`), blanks and repeats dropped.
+fn kubeconfig_paths(env: &str) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for path in std::env::split_paths(env) {
+        let path = path.to_string_lossy().into_owned();
+        if !path.is_empty() && !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
 }
 
 async fn is_file(path: &str) -> bool {
@@ -428,4 +436,21 @@ fn strict_base64(data: &str) -> Option<Vec<u8>> {
         .filter(|character| !matches!(character, ' ' | '\t' | '\n' | '\r'))
         .collect();
     ENGINE.decode(compact).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kubeconfig_paths;
+
+    #[cfg(unix)]
+    #[test]
+    fn kubeconfig_paths_split_on_colons_here() {
+        assert_eq!(kubeconfig_paths("/a::/b:/a"), vec!["/a", "/b"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn kubeconfig_paths_split_on_semicolons_on_windows() {
+        assert_eq!(kubeconfig_paths(r"C:\a;C:\b"), vec![r"C:\a", r"C:\b"]);
+    }
 }

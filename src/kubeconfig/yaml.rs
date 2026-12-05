@@ -122,6 +122,8 @@ pub(crate) fn parse(source: &str) -> Parsed<Value> {
         total,
         final_break: source.ends_with('\n'),
         anchors: HashMap::new(),
+        alias_budget: MAX_ALIASED_NODES,
+        depth: 0,
     };
     parser.skip_blank();
     if parser.at >= parser.lines.len() {
@@ -204,6 +206,28 @@ fn starts_scalar(before: &str) -> bool {
     before.is_empty() || before.ends_with([':', '-', '[', '{', ',', '?'])
 }
 
+/// How deep collections and anchored nodes may nest. A kubeconfig needs a handful of levels;
+/// a hostile one nested 100 000 deep would overflow the stack (Symfony's parser throws).
+const MAX_DEPTH: usize = 256;
+
+/// How many nodes aliases may copy in, in all. Every `*alias` is a deep copy, so nested
+/// anchors grow tenfold per level (an "alias bomb"); PHP's copy-on-write arrays never expand.
+const MAX_ALIASED_NODES: usize = 100_000;
+
+/// Takes the nodes an alias copies in out of `budget`, or refuses once it is spent.
+fn spend(budget: &mut usize, value: &Value) -> Result<(), ()> {
+    let mut stack = vec![value];
+    while let Some(node) = stack.pop() {
+        *budget = budget.checked_sub(1).ok_or(())?;
+        match node {
+            Value::Array(items) => stack.extend(items),
+            Value::Object(map) => stack.extend(map.values()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 struct Parser {
     lines: Vec<Line>,
     at: usize,
@@ -211,6 +235,10 @@ struct Parser {
     /// Whether the source ends with a line break.
     final_break: bool,
     anchors: HashMap<String, Value>,
+    /// The nodes aliases may still copy in.
+    alias_budget: usize,
+    /// How deep the node being read sits.
+    depth: usize,
 }
 
 impl Parser {
@@ -228,6 +256,16 @@ impl Parser {
 
     /// The node starting at the current line, which sits at `indent`.
     fn node(&mut self, indent: usize) -> Parsed<Value> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(self.error());
+        }
+        let value = self.nested_node(indent);
+        self.depth -= 1;
+        value
+    }
+
+    fn nested_node(&mut self, indent: usize) -> Parsed<Value> {
         self.skip_blank();
         let Some(line) = self.lines.get(self.at) else {
             return Ok(Value::Null);
@@ -346,6 +384,16 @@ impl Parser {
     /// follow, as may a quoted or plain scalar (folded with spaces). In a mapping, a plain
     /// scalar may not hold `: `.
     fn inline_value(&mut self, text: &str, number: usize, indent: usize, in_mapping: bool) -> Parsed<Value> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(YamlError { line: number });
+        }
+        let value = self.inline(text, number, indent, in_mapping);
+        self.depth -= 1;
+        value
+    }
+
+    fn inline(&mut self, text: &str, number: usize, indent: usize, in_mapping: bool) -> Parsed<Value> {
         if let Some(rest) = text.strip_prefix('&') {
             let end = rest.find([' ', '\t', ',', '[', ']', '{', '}']).unwrap_or(rest.len());
             let (name, rest) = (&rest[..end], rest[end..].trim_start());
@@ -362,7 +410,9 @@ impl Parser {
             return Ok(value);
         }
         if let Some(name) = text.strip_prefix('*') {
-            return self.anchors.get(name.trim()).cloned().ok_or(YamlError { line: number });
+            let value = self.anchors.get(name.trim()).ok_or(YamlError { line: number })?;
+            spend(&mut self.alias_budget, value).map_err(|()| YamlError { line: number })?;
+            return Ok(value.clone());
         }
         if let Some((tag, header)) = tagged_block(text) {
             // A built-in tag on a block scalar applies to its text; other tags aren't enabled.
@@ -379,8 +429,11 @@ impl Parser {
             let mut source = text.to_owned();
             loop {
                 let mut flow = Flow::with_anchors(&source, std::mem::take(&mut self.anchors));
+                flow.alias_budget = self.alias_budget;
+                flow.depth = self.depth;
                 let parsed = flow.value();
                 self.anchors = std::mem::take(&mut flow.anchors);
+                self.alias_budget = flow.alias_budget;
                 match parsed {
                     Ok(value) => {
                         flow.whitespace();
@@ -456,7 +509,7 @@ impl Parser {
                     last = next.number;
                     self.at += 1;
                 }
-                Err(FlowError::Invalid) => return Err(YamlError { line: last }),
+                Err(FlowError::Invalid | FlowError::TooLarge) => return Err(YamlError { line: last }),
             }
         }
     }
@@ -965,6 +1018,8 @@ enum FlowError {
     /// The text ended inside a collection (more lines may close it).
     Incomplete,
     Invalid,
+    /// Nested past [`MAX_DEPTH`] or aliased past [`MAX_ALIASED_NODES`]: more lines can't help.
+    TooLarge,
 }
 
 /// Flow collections and quoted scalars.
@@ -972,6 +1027,8 @@ struct Flow {
     chars: Vec<char>,
     at: usize,
     anchors: HashMap<String, Value>,
+    alias_budget: usize,
+    depth: usize,
 }
 
 impl Flow {
@@ -984,6 +1041,8 @@ impl Flow {
             chars: text.chars().collect(),
             at: 0,
             anchors,
+            alias_budget: MAX_ALIASED_NODES,
+            depth: 0,
         }
     }
 
@@ -1002,6 +1061,16 @@ impl Flow {
     }
 
     fn value(&mut self) -> Result<Value, FlowError> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(FlowError::TooLarge);
+        }
+        let value = self.nested_value();
+        self.depth -= 1;
+        value
+    }
+
+    fn nested_value(&mut self) -> Result<Value, FlowError> {
         self.whitespace();
         match self.peek() {
             None => Err(FlowError::Incomplete),
@@ -1025,7 +1094,9 @@ impl Flow {
             Some('*') => {
                 self.at += 1;
                 let name = self.name();
-                self.anchors.get(&name).cloned().ok_or(FlowError::Invalid)
+                let value = self.anchors.get(&name).ok_or(FlowError::Invalid)?;
+                spend(&mut self.alias_budget, value).map_err(|()| FlowError::TooLarge)?;
+                Ok(value.clone())
             }
             Some('!') => tagged(&self.plain(false)).map_err(|()| FlowError::Invalid),
             Some('@' | '`' | '%' | '|' | '>') => Err(FlowError::Invalid),
@@ -1337,5 +1408,45 @@ mod tests {
         assert_eq!(parse("a: [x\n  b: c\n").unwrap_err().line, 3);
         assert_eq!(parse("a:\n\tb: 1").unwrap_err().line, 2);
         assert_eq!(parse("a: 1\n  b: 2").unwrap_err().line, 2);
+    }
+
+    #[test]
+    fn an_alias_bomb_is_refused_not_expanded() {
+        // Six levels of ten aliases each would copy in a million nodes.
+        let mut block = String::from("a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n");
+        let mut flow = String::from("a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n");
+        for level in 1..=6 {
+            let previous = format!("*a{}", level - 1);
+            let items = [previous.as_str(); 10].join(", ");
+            block.extend([format!("a{level}: &a{level} [{items}]\n")]);
+            flow.extend([format!("a{level}: &a{level}\n")]);
+            flow += &format!("  - {previous}\n").repeat(10);
+        }
+        let started = std::time::Instant::now();
+        assert_eq!(parse(&block).unwrap_err().line, 5);
+        assert!(parse(&flow).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        // A few honest aliases still read.
+        assert_eq!(
+            parse("a: &x {k: v}\nb: *x\nc: [*x]").unwrap(),
+            json!({"a": {"k": "v"}, "b": {"k": "v"}, "c": [{"k": "v"}]})
+        );
+    }
+
+    #[test]
+    fn deep_nesting_is_refused_not_a_stack_overflow() {
+        assert!(parse(&format!("a: {}", "[".repeat(200_000))).is_err());
+        assert!(parse(&format!("a: {}", "{a: ".repeat(200_000))).is_err());
+        assert!(parse(&"- ".repeat(100_000)).is_err());
+        assert!(parse(&format!("a: {}x", "&a ".repeat(100_000))).is_err());
+        let mut nested = String::new();
+        for depth in 0..2_000 {
+            nested.push_str(&" ".repeat(depth));
+            nested.push_str("k:\n");
+        }
+        assert!(parse(&nested).is_err());
+        // Two hundred levels still read.
+        let flow = format!("a: {}{}", "[".repeat(200), "]".repeat(200));
+        assert!(parse(&flow).is_ok());
     }
 }

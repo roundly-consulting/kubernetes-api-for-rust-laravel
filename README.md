@@ -29,7 +29,8 @@ apiserver for your tests.
 Requires Rust 1.99 and Laravel Rust 0.2.
 
 ```bash
-cargo add kubernetes-api-for-rust-laravel http-client-rate-limits-for-rust-laravel
+cargo add kubernetes-api-for-rust-laravel
+cargo add http-client-rate-limits-for-rust-laravel
 ```
 
 Register `HttpClientRateLimitsServiceProvider` and `KubernetesServiceProvider`, then point

@@ -48,6 +48,12 @@ pub enum Reply {
         parts: Vec<(Duration, Vec<u8>)>,
         hold: Duration,
     },
+    /// A complete answer whose body follows its headers after `delay`.
+    Late {
+        status: u16,
+        body: Vec<u8>,
+        delay: Duration,
+    },
     /// No answer at all for this long.
     Silence(Duration),
     /// A WebSocket upgrade, then these frames (each after its delay), then silence for `hold`.
@@ -227,6 +233,18 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut socket: S, handler: Handle
             }
             head.push_str("\r\n");
             let _ = socket.write_all(head.as_bytes()).await;
+            let _ = socket.write_all(&body).await;
+            let _ = socket.flush().await;
+            let _ = socket.shutdown().await;
+        }
+        Reply::Late { status, body, delay } => {
+            let head = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = socket.write_all(head.as_bytes()).await;
+            let _ = socket.flush().await;
+            tokio::time::sleep(delay).await;
             let _ = socket.write_all(&body).await;
             let _ = socket.flush().await;
             let _ = socket.shutdown().await;

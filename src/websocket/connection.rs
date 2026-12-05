@@ -30,6 +30,8 @@ pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 
 /// The most of an upgrade response read before giving up on it (64 KiB).
 const MAX_HANDSHAKE_BYTES: usize = 64 * 1024;
+/// How long a refused upgrade's body may take to arrive after its headers.
+const BODY_TIMEOUT: Duration = Duration::from_secs(5);
 
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 
@@ -139,7 +141,24 @@ impl<'a> ExecConnection<'a> {
             Some(end) if SWITCHING.as_ref().is_some_and(|regex| regex.is_match(&response)) => {
                 Ok(response[end + 4..].to_vec())
             }
-            _ => Err(self.upgrade_failure(&response, end).into()),
+            Some(end) => {
+                // The refusal's body may arrive after its headers: read up to its
+                // Content-Length (bounded in size and time) before looking for the message.
+                if let Some(length) = content_length(&response[..end]) {
+                    let wanted = (end + 4).saturating_add(length).min(MAX_HANDSHAKE_BYTES);
+                    let _ = tokio::time::timeout(BODY_TIMEOUT, async {
+                        while response.len() < wanted {
+                            match socket.read(&mut chunk).await {
+                                Ok(0) | Err(_) => break,
+                                Ok(read) => response.extend_from_slice(&chunk[..read]),
+                            }
+                        }
+                    })
+                    .await;
+                }
+                Err(self.upgrade_failure(&response, Some(end)).into())
+            }
+            None => Err(self.upgrade_failure(&response, end).into()),
         }
     }
 
@@ -239,6 +258,17 @@ fn broken(error: std::io::Error) -> KubernetesError {
         reason: error.to_string(),
     }
     .into()
+}
+
+/// The `Content-Length` of a response head, when it has one.
+fn content_length(head: &[u8]) -> Option<usize> {
+    String::from_utf8_lossy(head).lines().skip(1).find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse().ok())
+            .flatten()
+    })
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {

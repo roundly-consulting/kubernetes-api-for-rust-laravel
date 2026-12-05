@@ -45,6 +45,8 @@ All notable changes to `kubernetes-api-for-rust-laravel` are documented in this 
   error with exit code 1, and prints a missing URL without the "Could not reach" prefix.
 - Exec output is capped at 256 MiB: `ExecStreamParser::feed` returns
   `WebSocketError::OutputTooLarge` past it.
+- A refused exec upgrade whose body arrives after its headers still names the apiserver's
+  reason (the body is read up to its `Content-Length`, bounded at 5 s).
 - `IntegrationGuard` accepts a bracketed IPv6 loopback apiserver (`https://[::1]:6443`).
 
 ### Removed

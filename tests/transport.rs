@@ -796,3 +796,26 @@ async fn redirects_stop_after_five_hops_as_in_php(app: Application) -> laravel::
     );
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn a_refusal_whose_body_comes_late_still_names_the_reason(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    let refused = MockServer::http(|_| Reply::Late {
+        status: 403,
+        body: serde_json::to_vec(&json!({"kind": "Status", "message": "pods \"api\" is forbidden"})).unwrap(),
+        delay: Duration::from_millis(200),
+    })
+    .await;
+    let error = Cluster::new()
+        .with_url(&refused.url)
+        .pods()
+        .set_name("api")
+        .exec(["ls"], None, false)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "WebSocket upgrade failed: HTTP/1.1 403 X: pods \"api\" is forbidden"
+    );
+    Ok(())
+}

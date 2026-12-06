@@ -9,8 +9,13 @@ use kubernetes_api_for_rust_laravel::{KubeConfigLoader, KubernetesError, Kuberne
 use laravel::testing::prelude::*;
 use serde_json::json;
 
+/// Every ping removes the temp PEM files the process wrote, so the tests here run one at a time:
+/// otherwise one test's ping deletes the file another just asserted on.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[laravel::test(app = common::create)]
 async fn it_reports_a_successful_connection(app: Application) -> laravel::Result<()> {
+    let _serial = SERIAL.lock().await;
     let server = MockServer::http(|_| Reply::json(&json!({"gitVersion": "v1.34.0"}))).await;
     let url = server.url.clone();
     kubernetes()
@@ -37,6 +42,7 @@ async fn it_reports_a_successful_connection(app: Application) -> laravel::Result
 async fn it_fails_for_an_unknown_cluster_a_missing_url_or_an_unreachable_server(
     app: Application,
 ) -> laravel::Result<()> {
+    let _serial = SERIAL.lock().await;
     app.command("kubernetes:ping missing")
         .await
         .assert_exit_code(1)
@@ -79,6 +85,7 @@ async fn it_fails_for_an_unknown_cluster_a_missing_url_or_an_unreachable_server(
 
 #[laravel::test(app = common::create)]
 async fn it_is_answered_by_the_fake(app: Application) -> laravel::Result<()> {
+    let _serial = SERIAL.lock().await;
     let fake = KubernetesFake::install(&app).await;
     fake.stub_git_version("v1.31.4");
     app.command("kubernetes:ping")
@@ -99,6 +106,7 @@ fn limited() -> Application {
 
 #[laravel::test(app = limited)]
 async fn the_ping_goes_through_the_cluster_rate_limiter(app: Application) -> laravel::Result<()> {
+    let _serial = SERIAL.lock().await;
     let limits = http_client_rate_limits_for_rust_laravel::RateLimitsFake::install(&app);
     let server = MockServer::http(|_| Reply::json(&json!({"gitVersion": "v1.34.0"}))).await;
     let url = server.url.clone();
@@ -112,6 +120,7 @@ async fn the_ping_goes_through_the_cluster_rate_limiter(app: Application) -> lar
 
 #[laravel::test(app = common::create)]
 async fn the_ping_removes_the_key_files_an_inline_kubeconfig_wrote(app: Application) -> laravel::Result<()> {
+    let _serial = SERIAL.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config");
     // base64 of "ping-only CA": contents no other test writes.

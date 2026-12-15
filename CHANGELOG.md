@@ -28,6 +28,9 @@ All notable changes to `kubernetes-api-for-rust-laravel` are documented in this 
 
 ### Fixed
 
+- An object read through a resource with its namespace dropped (`ignore_namespace(true)`:
+  listings, `find`, `create`, watch events) can no longer be pinned to a namespace scope; it
+  listed every namespace before.
 - A namespace scope refuses `all_namespaces()` and `using_namespaces(false)` in either order,
   as the PHP twin now does.
 - The kubeconfig reader refuses an alias bomb (100 000 aliased nodes) and nesting deeper than

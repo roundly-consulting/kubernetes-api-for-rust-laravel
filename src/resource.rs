@@ -842,14 +842,16 @@ impl<K: Kind> Resource<K> {
     // ---- operations ----------------------------------------------------------------------
 
     /// A sibling for a server payload: same cluster, default namespace, namespace pin, and
-    /// the type this resource was told at run time. The payload's own kind and apiVersion
-    /// still win.
+    /// the type this resource was told at run time (a dropped namespace included). The
+    /// payload's own kind and apiVersion still win.
     #[must_use]
     pub fn new_instance(&self, attributes: Map<String, Value>) -> Self {
         let mut instance = Self::with_type(self.resource_type.clone(), attributes);
         instance.resource_type.kind = self.kind();
         instance.resource_type.api_version = self.api_version();
         instance.default_namespace.clone_from(&self.default_namespace);
+        // A namespaced kind read cluster-wide stays unpinnable, as PHP's declared `$usesNamespaces`.
+        instance.namespace_dropped = self.namespace_dropped;
         if let Some(cluster) = &self.cluster {
             instance = instance.bound_to(cluster);
             instance.default_namespace.clone_from(&self.default_namespace);

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use package_toolkit_for_rust_laravel::async_trait;
@@ -17,6 +18,9 @@ pub struct KubernetesManager {
     registry: OnceLock<Arc<ResourceRegistry>>,
     definitions: RwLock<BTreeMap<String, ClusterDefinition>>,
     resolved: RwLock<HashMap<String, Cluster>>,
+    /// Bumped (under the `resolved` lock) by every code registration, so a resolution that
+    /// started before one is never cached over it.
+    generation: AtomicU64,
     offline: bool,
 }
 
@@ -49,6 +53,7 @@ impl KubernetesManager {
             registry: OnceLock::new(),
             definitions: RwLock::new(BTreeMap::new()),
             resolved: RwLock::new(HashMap::new()),
+            generation: AtomicU64::new(0),
             offline,
         }
     }
@@ -57,6 +62,11 @@ impl KubernetesManager {
     fn registry(&self) -> &Arc<ResourceRegistry> {
         self.registry
             .get_or_init(|| ResourceRegistry::new(KubernetesConfig::current().resources))
+    }
+
+    /// Takes over the resource types registered on the API a fake replaces.
+    pub(crate) fn adopt_resources(&self, types: Vec<(String, ResourceType)>) {
+        self.registry().adopt(types);
     }
 
     fn kube_config(&self) -> LoadKubeConfig {
@@ -97,6 +107,23 @@ impl KubernetesManager {
         KubernetesConfig::current().default_cluster().to_owned()
     }
 
+    /// Keeps a resolved cluster for later calls, unless a cluster was registered in code since
+    /// `generation` (then the caller resolves again; `false`).
+    fn cache(&self, name: &str, generation: u64, cluster: &Cluster) -> bool {
+        let Ok(mut resolved) = self.resolved.write() else {
+            return true;
+        };
+        if self.generation.load(Ordering::SeqCst) != generation {
+            return false;
+        }
+        resolved.insert(name.to_owned(), cluster.clone());
+        true
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
     async fn resolve(&self, name: &str) -> Result<Cluster, KubernetesError> {
         let definition = self
             .definitions
@@ -126,11 +153,13 @@ impl KubernetesApi for KubernetesManager {
         {
             return Ok(cluster);
         }
-        let cluster = self.resolve(&name).await?;
-        if let Ok(mut resolved) = self.resolved.write() {
-            resolved.insert(name, cluster.clone());
+        loop {
+            let generation = self.generation();
+            let cluster = self.resolve(&name).await?;
+            if self.cache(&name, generation, &cluster) {
+                return Ok(cluster);
+            }
         }
-        Ok(cluster)
     }
 
     fn has_cluster(&self, name: &str) -> bool {
@@ -157,6 +186,7 @@ impl KubernetesApi for KubernetesManager {
             definitions.insert(name.to_owned(), definition);
         }
         if let Ok(mut resolved) = self.resolved.write() {
+            self.generation.fetch_add(1, Ordering::SeqCst);
             resolved.remove(name);
         }
     }
@@ -193,6 +223,10 @@ impl KubernetesApi for KubernetesManager {
         Ok(self.connect(self.in_cluster_config().execute().await?))
     }
 
+    fn registered_resources(&self) -> Vec<(String, ResourceType)> {
+        self.registry().custom_types()
+    }
+
     fn cluster_definitions(&self) -> Vec<(String, ClusterDefinition)> {
         self.definitions.read().map_or_default(|definitions| {
             definitions
@@ -200,5 +234,34 @@ impl KubernetesApi for KubernetesManager {
                 .map(|(name, definition)| (name.clone(), Arc::clone(definition)))
                 .collect()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cluster_resolved_before_a_registration_is_not_cached() {
+        let manager = KubernetesManager::new();
+        let started = manager.generation();
+        // Another task registers the name while this one still resolves the configured cluster.
+        manager.register_cluster(
+            "x",
+            Arc::new(|cluster: Cluster| Ok(cluster.with_url("https://code.test"))),
+        );
+        let stale = Cluster::new().with_url("https://config.test");
+        assert!(
+            !manager.cache("x", started, &stale),
+            "the stale cluster must not be kept"
+        );
+        assert!(
+            manager
+                .resolved
+                .read()
+                .is_ok_and(|resolved| !resolved.contains_key("x"))
+        );
+        let current = manager.generation();
+        assert!(manager.cache("x", current, &stale));
     }
 }

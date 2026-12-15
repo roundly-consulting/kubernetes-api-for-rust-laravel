@@ -364,6 +364,23 @@ impl ResourceRegistry {
         self.custom.read().ok().and_then(|custom| custom.get(name).cloned())
     }
 
+    /// The host's own types (config and [`register`](Self::register)), by name.
+    pub(crate) fn custom_types(&self) -> Vec<(String, ResourceType)> {
+        self.custom.read().map_or_default(|custom| {
+            custom
+                .iter()
+                .map(|(name, resource)| (name.clone(), resource.clone()))
+                .collect()
+        })
+    }
+
+    /// Takes over types another registry already accepted (names already checked there).
+    pub(crate) fn adopt(&self, types: Vec<(String, ResourceType)>) {
+        if let Ok(mut custom) = self.custom.write() {
+            custom.extend(types);
+        }
+    }
+
     /// Every registered name.
     pub fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = bundled().into_iter().map(|(name, _)| name.to_owned()).collect();

@@ -95,6 +95,13 @@ pub trait KubernetesApi: Send + Sync {
     fn cluster_definitions(&self) -> Vec<(String, ClusterDefinition)> {
         Vec::new()
     }
+
+    /// The host's own resource types (config and [`register_resource`](Self::register_resource)),
+    /// so a fake installed later keeps them.
+    #[doc(hidden)]
+    fn registered_resources(&self) -> Vec<(String, ResourceType)> {
+        Vec::new()
+    }
 }
 
 impl dyn KubernetesApi {

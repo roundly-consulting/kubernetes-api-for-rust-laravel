@@ -85,14 +85,15 @@ impl KubernetesFake {
         }
     }
 
-    /// Swaps a new fake into `app` in place of the API, keeping the clusters registered in
-    /// code, and returns it.
+    /// Swaps a new fake into `app` in place of the API, keeping the clusters and resource
+    /// types registered in code, and returns it.
     pub async fn install(app: &laravel::Application) -> Arc<Self> {
         let current = app.resolve::<dyn KubernetesApi>().await;
         let fake = Arc::new(Self::new());
         for (name, definition) in current.cluster_definitions() {
             fake.register_cluster(&name, definition);
         }
+        fake.manager.adopt_resources(current.registered_resources());
         app.swap_as(Arc::clone(&fake) as Arc<dyn KubernetesApi>);
         fake
     }
@@ -561,6 +562,10 @@ impl KubernetesApi for KubernetesFake {
 
     async fn in_cluster(&self) -> Result<Cluster, KubernetesError> {
         self.manager.in_cluster().await
+    }
+
+    fn registered_resources(&self) -> Vec<(String, ResourceType)> {
+        self.manager.registered_resources()
     }
 
     fn cluster_definitions(&self) -> Vec<(String, ClusterDefinition)> {

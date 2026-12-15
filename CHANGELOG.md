@@ -31,6 +31,10 @@ All notable changes to `kubernetes-api-for-rust-laravel` are documented in this 
 - An object read through a resource with its namespace dropped (`ignore_namespace(true)`:
   listings, `find`, `create`, watch events) can no longer be pinned to a namespace scope; it
   listed every namespace before.
+- `KubernetesFake::install` keeps the resource types registered in code or config; under the
+  fake they were unknown, and a host type over a bundled name reverted to the bundled one.
+- A cluster registered in code while the same name was still resolving from the configuration
+  is no longer replaced in the cache by the stale configured one.
 - A namespace scope refuses `all_namespaces()` and `using_namespaces(false)` in either order,
   as the PHP twin now does.
 - The kubeconfig reader refuses an alias bomb (100 000 aliased nodes) and nesting deeper than

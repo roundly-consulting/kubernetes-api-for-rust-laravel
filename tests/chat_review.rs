@@ -50,3 +50,20 @@ async fn f1_objects_read_with_the_namespace_dropped_cannot_be_pinned(app: Applic
     assert!(listed[0].clone().ignore_namespace(false)?.set_cluster(&scoped).is_ok());
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn f2_the_fake_keeps_resources_registered_in_code(app: Application) -> laravel::Result<()> {
+    let api = kubernetes().await?;
+    api.register_resource(
+        "certificates",
+        ResourceType::custom("Certificate", "cert-manager.io/v1", true),
+    )?;
+    api.register_resource("pods", ResourceType::custom("Pod", "example.test/v9", true))?;
+    KubernetesFake::install(&app).await;
+
+    let cluster = kubernetes().await?.cluster(None).await?;
+    assert!(cluster.has_resource("certificates"));
+    assert_eq!(cluster.resource_named("certificates")?.kind(), "Certificate");
+    assert_eq!(cluster.resource_named("pods")?.api_version(), "example.test/v9");
+    Ok(())
+}

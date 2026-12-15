@@ -91,6 +91,7 @@ impl Transport for HttpTransport {
         }
         let config = KubernetesConfig::current();
         ExecConnection::new(cluster, Duration::from_secs(30), config.stream_idle_timeout())
+            .with_socket_timeout(config.connect_timeout)
             .send(path)
             .await
     }

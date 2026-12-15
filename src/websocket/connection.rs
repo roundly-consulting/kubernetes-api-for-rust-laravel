@@ -42,6 +42,7 @@ pub(crate) struct ExecConnection<'a> {
     cluster: &'a Cluster,
     connect_timeout: Duration,
     idle_timeout: Duration,
+    socket_timeout: Option<Duration>,
 }
 
 impl<'a> ExecConnection<'a> {
@@ -50,7 +51,15 @@ impl<'a> ExecConnection<'a> {
             cluster,
             connect_timeout,
             idle_timeout,
+            socket_timeout: None,
         }
+    }
+
+    /// Bounds opening the connection (TCP and TLS) by `timeout`, as the HTTP client's
+    /// `connect_timeout` bounds its requests; the upgrade stays bounded by `connect_timeout`.
+    pub(crate) fn with_socket_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.socket_timeout = timeout.filter(|timeout| !timeout.is_zero());
+        self
     }
 
     /// Runs the exec request at `path` and returns what it captured.
@@ -67,7 +76,17 @@ impl<'a> ExecConnection<'a> {
         let port = parsed.port().unwrap_or(if scheme == "https" { 443 } else { 80 });
         let prefix = parsed.path().trim_end_matches('/').to_owned();
         let connect = async {
-            let mut socket = self.open(&scheme, &host, port).await?;
+            let open = self.open(&scheme, &host, port);
+            let mut socket = match self.socket_timeout {
+                Some(timeout) => tokio::time::timeout(timeout, open)
+                    .await
+                    .map_err(|_| WebSocketError::Connect {
+                        host: host.clone(),
+                        port,
+                        reason: "timed out".to_owned(),
+                    })??,
+                None => open.await?,
+            };
             let leftover = self
                 .handshake(&mut socket, &format!("{host}:{port}"), &format!("{prefix}{path}"))
                 .await?;

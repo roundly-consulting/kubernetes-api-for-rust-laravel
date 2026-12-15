@@ -35,6 +35,10 @@ All notable changes to `kubernetes-api-for-rust-laravel` are documented in this 
   fake they were unknown, and a host type over a bundled name reverted to the bundled one.
 - A cluster registered in code while the same name was still resolving from the configuration
   is no longer replaced in the cache by the stale configured one.
+- A blank `proxy` is unset at boot too, as the transport already read it; it stopped the app
+  from booting.
+- `exec` honours `connect_timeout` for opening its connection (TCP and TLS), as the PHP twin now
+  does; it waited up to 30 seconds whatever was set. It still connects without `proxy`, as in PHP.
 - A namespace scope refuses `all_namespaces()` and `using_namespaces(false)` in either order,
   as the PHP twin now does.
 - The kubeconfig reader refuses an alias bomb (100 000 aliased nodes) and nesting deeper than

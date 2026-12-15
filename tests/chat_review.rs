@@ -67,3 +67,46 @@ async fn f2_the_fake_keeps_resources_registered_in_code(app: Application) -> lar
     assert_eq!(cluster.resource_named("pods")?.api_version(), "example.test/v9");
     Ok(())
 }
+
+#[laravel::test(app = blank_proxy)]
+async fn f3_a_blank_proxy_is_unset_at_boot(app: Application) -> laravel::Result<()> {
+    app.boot().await?;
+    Ok(())
+}
+
+fn blank_proxy() -> Application {
+    common::create_configured(|config| config.proxy = Some(" ".to_owned()))
+}
+
+#[laravel::test(app = short_connect)]
+async fn f5_exec_honours_the_connect_timeout(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    // A server that accepts the connection and never answers the TLS handshake.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let silent = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            held.push(socket);
+        }
+    });
+    let started = Instant::now();
+    let attempt = tokio::time::timeout(
+        Duration::from_secs(5),
+        Cluster::new()
+            .with_url(format!("https://127.0.0.1:{port}"))
+            .pods()
+            .set_name("api")
+            .exec(["ls"], None, false),
+    )
+    .await;
+    silent.abort();
+    let error = attempt.expect("exec must give up after the connect timeout, not 30 seconds");
+    assert!(common::message(error).ends_with("timed out"));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    Ok(())
+}
+
+fn short_connect() -> Application {
+    common::create_configured(|config| config.connect_timeout = Some(Duration::from_millis(300)))
+}

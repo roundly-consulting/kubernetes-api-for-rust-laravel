@@ -27,7 +27,9 @@ impl ServiceProvider for KubernetesServiceProvider {
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
+        // A blank proxy is unset, as the transport reads it.
         if let Some(proxy) = &app.config().section::<KubernetesConfig>().proxy
+            && !proxy.trim().is_empty()
             && laravel::http::client::reqwest::Proxy::all(proxy.as_str()).is_err()
         {
             return Err(laravel::Error::msg(format!(

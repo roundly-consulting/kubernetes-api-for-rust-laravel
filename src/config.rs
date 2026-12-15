@@ -94,11 +94,12 @@ pub struct KubernetesConfig {
     /// They never replace the ones the client sets itself (authorization, user agent, content
     /// type).
     pub headers: BTreeMap<String, String>,
-    /// The proxy every apiserver request goes through, such as `http://proxy.internal:3128`
-    /// (code only; PHP's `client.options.proxy`). Unset: the HTTP client's default.
+    /// The proxy every HTTP apiserver request goes through, such as `http://proxy.internal:3128`
+    /// (code only; PHP's `client.options.proxy`). Unset or blank: the HTTP client's default.
+    /// `exec` opens its WebSocket directly and doesn't use it, as in PHP.
     pub proxy: Option<String>,
-    /// How long connecting may take (code only; PHP's `client.options.connect_timeout`). Unset:
-    /// bounded only by `timeout`.
+    /// How long connecting may take (code only; PHP's `client.options.connect_timeout`), `exec`'s
+    /// WebSocket included. Unset: bounded only by `timeout` (`exec`: 30 seconds).
     pub connect_timeout: Option<Duration>,
     /// Seconds of silence after which a watch or log stream ends cleanly; 0 waits forever
     /// (`KUBERNETES_STREAM_TIMEOUT`, 0 to 86400).

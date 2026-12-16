@@ -26,6 +26,10 @@ All notable changes to `kubernetes-api-for-rust-laravel` are documented in this 
 - A kubeconfig YAML reader that parses as the PHP twin's Symfony parser does, anchors,
   aliases, merge keys, tags and multi-line scalars included.
 
+### Changed
+
+- Builds on Laravel Rust 0.3 (`laravel-rust = "0.3"`).
+
 ### Fixed
 
 - An object read through a resource with its namespace dropped (`ignore_namespace(true)`:

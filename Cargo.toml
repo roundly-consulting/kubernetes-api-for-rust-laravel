@@ -25,7 +25,7 @@ mysql = ["laravel-rust/database-mysql", "package-toolkit-for-rust-laravel/mysql"
 features = ["sqlite"]
 
 [dependencies]
-laravel-rust = { version = "0.2", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["database"] }
 package-toolkit-for-rust-laravel = { version = "0.1", path = "../package-toolkit-for-rust-laravel" }
 enums-for-rust-laravel = { version = "0.1", path = "../enums-for-rust-laravel" }
 http-client-rate-limits-for-rust-laravel = { version = "0.1", path = "../http-client-rate-limits-for-rust-laravel" }
@@ -50,7 +50,7 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-laravel-rust = { version = "0.2", default-features = false, features = ["database-sqlite"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["database-sqlite"] }
 testing-for-rust-laravel = { version = "0.1", path = "../testing-for-rust-laravel" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "fs", "net", "io-util"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }

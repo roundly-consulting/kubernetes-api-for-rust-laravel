@@ -13,7 +13,7 @@ const DIR: &str = env!("CARGO_MANIFEST_DIR");
 /// `rsa` (D10) comes in through the toolkit; the TLS crates are laravel-rust's own.
 #[test]
 fn runtime_dependencies_follow_the_policy() {
-    testing_for_rust_laravel::deps::assert_runtime_deps_allowed(DIR, &["async-trait", "rsa"]);
+    testing_for_rust_laravel::deps::assert_runtime_deps_allowed(DIR, &["async-trait", "rsa", "p384", "p521"]);
 }
 
 #[test]

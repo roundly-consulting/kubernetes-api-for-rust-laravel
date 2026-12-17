@@ -4,6 +4,15 @@ All notable changes to `kubernetes-api-for-rust-laravel` are documented in this 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- Builds on Laravel Rust 0.4 (`laravel-rust = "0.4"`) and the 0.2 line of package-toolkit, enums and
+  http-client-rate-limits.
+- TLS runs on `aws-lc-rs`, the crypto provider Laravel Rust 0.4 installs: `rustls` is built with
+  `aws_lc_rs` instead of `ring` (`ring` left laravel-rust's tree).
+
 ## 0.1.0 - 2026-12-16
 
 ### Added

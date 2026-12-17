@@ -1,6 +1,6 @@
 [package]
 name = "kubernetes-api-for-rust-laravel"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 description = "A Kubernetes API client for Laravel Rust: typed resources, kubeconfig and in-cluster auth, watch, logs, exec, patch, scale, token requests, rate limits and a fake apiserver."
@@ -25,10 +25,10 @@ mysql = ["laravel-rust/database-mysql", "package-toolkit-for-rust-laravel/mysql"
 features = ["sqlite"]
 
 [dependencies]
-laravel-rust = { version = "0.3", default-features = false, features = ["database"] }
-package-toolkit-for-rust-laravel = { version = "0.1" }
-enums-for-rust-laravel = { version = "0.1" }
-http-client-rate-limits-for-rust-laravel = { version = "0.1" }
+laravel-rust = { version = "0.4", default-features = false, features = ["database"] }
+package-toolkit-for-rust-laravel = { version = "0.2" }
+enums-for-rust-laravel = { version = "0.2" }
+http-client-rate-limits-for-rust-laravel = { version = "0.2" }
 base64 = "0.23"
 bytes = "1"
 futures-util = "0.3"
@@ -37,7 +37,7 @@ miniz_oxide = { version = "0.9", features = ["std"] }
 percent-encoding = "2"
 rand = "0.9"
 regex = "1"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 rustls-platform-verifier = "0.7"
 serde = { version = "1", features = ["derive"] }
@@ -50,11 +50,11 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-laravel-rust = { version = "0.3", default-features = false, features = ["database-sqlite"] }
-testing-for-rust-laravel = { version = "0.1" }
+laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite"] }
+testing-for-rust-laravel = { version = "0.2" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "fs", "net", "io-util"] }
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
-ring = "0.17"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs", "pem"] }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "alloc"] }
 
 [lints.rust]
 unsafe_code = "forbid"

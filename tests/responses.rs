@@ -31,7 +31,7 @@ fn unhex(hex: &str) -> Vec<u8> {
 }
 
 fn sha1(bytes: &[u8]) -> String {
-    hex(ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, bytes).as_ref())
+    hex(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY, bytes).as_ref())
 }
 
 fn answer(status: u16, body: &str) -> FakeResponse {

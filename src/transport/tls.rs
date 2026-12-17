@@ -21,14 +21,13 @@ async fn read(path: &str, what: &str) -> Result<Vec<u8>, KubernetesError> {
         .map_err(|_| tls_error(format!("the {what} at {path} cannot be read")))
 }
 
-/// The process's crypto provider (Laravel installs ring's), or ring's when none is.
+/// The process's crypto provider (Laravel installs aws-lc-rs's), or aws-lc-rs's when none is.
 fn provider() -> Arc<CryptoProvider> {
     if let Some(provider) = CryptoProvider::get_default() {
         return Arc::clone(provider);
     }
     // Laravel installs this same provider for the process; it is only reached before it did.
-    #[allow(deprecated)]
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// A rustls client configuration for `cluster`.

@@ -4,7 +4,7 @@ All notable changes to `kubernetes-api-for-rust-laravel` are documented in this 
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.2.0 - 2026-12-17
 
 ### Changed
 
